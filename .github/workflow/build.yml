@@ -1,0 +1,129 @@
+name: APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Creer le projet
+        run: |
+          mkdir -p .
+          cat > settings.gradle <<'FIN'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          FIN
+          mkdir -p app
+          cat > app/build.gradle <<'FIN'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'fr.perso.site1l2t4xr'
+            compileSdk 35
+            defaultConfig { applicationId 'fr.perso.site1l2t4xr'; minSdk 23; targetSdk 35; versionCode 1; versionName '1.0' }
+          }
+          FIN
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/banner.xml <<'FIN'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <size android:width="320dp" android:height="180dp"/>
+            <solid android:color="#3355AA"/>
+          </shape>
+          FIN
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'FIN'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="moovix" android:icon="@drawable/banner" android:banner="@drawable/banner">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:configChanges="orientation|screenSize|keyboardHidden"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                  <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          FIN
+          mkdir -p app/src/main/java/app
+          cat > app/src/main/java/app/MainActivity.java <<'FIN'
+          package fr.perso.site1l2t4xr;
+          import android.app.Activity;
+          import android.os.*;
+          import android.view.*;
+          import android.webkit.*;
+          import android.widget.FrameLayout;
+          import android.graphics.drawable.GradientDrawable;
+          
+          public class MainActivity extends Activity {
+            WebView web; View dot; float cx = 200, cy = 200;
+          
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              FrameLayout root = new FrameLayout(this);
+              web = new WebView(this);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.setWebViewClient(new WebViewClient());
+              root.addView(web);
+              dot = new View(this);
+              GradientDrawable g = new GradientDrawable();
+              g.setShape(GradientDrawable.OVAL);
+              g.setColor(0xCCFF3B30);
+              g.setStroke(3, 0xFFFFFFFF);
+              dot.setBackground(g);
+              root.addView(dot, new FrameLayout.LayoutParams(28, 28));
+              setContentView(root);
+              web.loadUrl("https://movix.ninja/");
+              move(0, 0);
+            }
+          
+            void move(int dx, int dy) {
+              float w = web.getWidth(), h = web.getHeight();
+              cx = Math.max(0, cx + dx);
+              cy = Math.max(0, cy + dy);
+              if (w > 0) { cx = Math.min(cx, w - 1); cy = Math.min(cy, h - 1); }
+              if (dy > 0 && h > 0 && cy > h - 60) web.scrollBy(0, dy);
+              if (dy < 0 && cy < 60) web.scrollBy(0, Math.max(dy, -web.getScrollY()));
+              dot.setX(cx - 14); dot.setY(cy - 14);
+            }
+          
+            void click() {
+              long t = SystemClock.uptimeMillis();
+              for (int a : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent e = MotionEvent.obtain(t, t + (a == MotionEvent.ACTION_UP ? 80 : 0), a, cx, cy, 0);
+                web.dispatchTouchEvent(e);
+                e.recycle();
+              }
+            }
+          
+            public boolean dispatchKeyEvent(KeyEvent e) {
+              int k = e.getKeyCode();
+              boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+              int s = e.getRepeatCount() > 3 ? 60 : 25;
+              if (k == KeyEvent.KEYCODE_DPAD_LEFT) { if (down) move(-s, 0); return true; }
+              if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { if (down) move(s, 0); return true; }
+              if (k == KeyEvent.KEYCODE_DPAD_UP) { if (down) move(0, -s); return true; }
+              if (k == KeyEvent.KEYCODE_DPAD_DOWN) { if (down) move(0, s); return true; }
+              if (k == KeyEvent.KEYCODE_DPAD_CENTER) { if (!down) click(); return true; }
+              if (k == KeyEvent.KEYCODE_BACK && web.canGoBack()) { if (!down) web.goBack(); return true; }
+              return super.dispatchKeyEvent(e);
+            }
+          }
+          FIN
+      - run: gradle assembleDebug
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app.apk
+          gh release create "v${{ github.run_number }}" app.apk --title "Version ${{ github.run_number }}"
